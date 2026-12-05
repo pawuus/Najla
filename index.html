@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Birthday Cake 🎂</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400..700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      #mainTitle {
+        font-size: 32px;
+        font-family: 'Pixelify Sans', sans-serif;
+        margin-bottom: 8px;
+      }
+
+      #subTitle {
+        font-size: 18px;
+        font-family: 'Pixelify Sans', sans-serif;
+        color: #555;
+      }
+
+      /* ===== Love letter ===== */
+      .letter-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        box-sizing: border-box;
+        background-color: rgba(254, 239, 229, 0.82);
+        opacity: 0;
+        visibility: hidden;
+        transition: opacity 0.4s ease, visibility 0.4s ease;
+      }
+      .letter-overlay.show {
+        opacity: 1;
+        visibility: visible;
+      }
+
+      /* stage 1: envelope */
+      .envelope-wrap {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 22px;
+        background-color: transparent;
+      }
+      .letter-overlay.open .envelope-wrap {
+        display: none;
+      }
+      .envelope {
+        padding: 0;
+        border: 0;
+        cursor: pointer;
+        background-color: transparent;
+      }
+      .letter-overlay.show .envelope {
+        animation: envelope-pop 0.6s cubic-bezier(0.2, 1.4, 0.4, 1) both,
+          envelope-bounce 1.4s ease-in-out 0.6s infinite;
+      }
+      .envelope svg {
+        display: block;
+        width: min(240px, 62vw);
+        height: auto;
+        background-color: transparent;
+        filter: drop-shadow(6px 6px 0 #333);
+      }
+      .envelope-hint {
+        background-color: #feefe5;
+        color: #333;
+        border: 3px solid #333;
+        padding: 6px 14px;
+        font-size: 1.1rem;
+        box-shadow: 4px 4px 0 #333;
+      }
+      @keyframes envelope-pop {
+        from { transform: scale(0) rotate(-12deg); }
+        to   { transform: scale(1) rotate(0); }
+      }
+      @keyframes envelope-bounce {
+        0%, 100% { transform: translateY(0); }
+        50%      { transform: translateY(-10px); }
+      }
+
+      /* stage 2: the letter */
+      .letter-card {
+        display: none;
+        position: relative;
+        box-sizing: border-box;
+        width: min(560px, 100%);
+        max-height: 88vh;
+        overflow-y: auto;
+        padding: 36px 32px 24px;
+        border: 4px solid #333;
+        background-color: #fffdf7;
+        box-shadow: 8px 8px 0 #ff9db5;
+        color: #333;
+        text-align: left;
+      }
+      .letter-overlay.open .letter-card {
+        display: block;
+        animation: card-in 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+      }
+      @keyframes card-in {
+        from { transform: translateY(40px) scale(0.9); opacity: 0; }
+        to   { transform: none; opacity: 1; }
+      }
+      /* style.css gives every element a cream background; keep the paper clean */
+      .letter-card * {
+        background-color: transparent;
+      }
+      .letter-greeting {
+        margin: 0 0 16px;
+        font-size: 1.6rem;
+        font-weight: 700;
+        line-height: 32px;
+      }
+      .letter-text {
+        display: grid;
+        background-image: repeating-linear-gradient(
+          to bottom,
+          transparent 0,
+          transparent 30px,
+          rgba(255, 157, 181, 0.45) 30px,
+          rgba(255, 157, 181, 0.45) 32px
+        );
+      }
+      .letter-text > div {
+        grid-area: 1 / 1;
+      }
+      .letter-text p {
+        margin: 0 0 32px;
+        font-size: 1.1rem;
+        line-height: 32px;
+      }
+      .letter-ghost {
+        visibility: hidden; /* reserves the final height so the card doesn't jump while typing */
+      }
+      .letter-sign {
+        text-align: right;
+        font-size: 1.1rem;
+        line-height: 32px;
+        white-space: pre-line;
+        opacity: 0;
+        transition: opacity 0.8s ease;
+      }
+      .letter-sign.visible {
+        opacity: 1;
+      }
+      .letter-card .letter-close {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        border: 3px solid #333;
+        background-color: #ff9db5;
+        color: #333;
+        font-size: 1.1rem;
+        line-height: 1;
+        cursor: pointer;
+      }
+
+      /* small button to reopen the letter after closing it */
+      .letter-fab {
+        position: fixed;
+        right: 20px;
+        bottom: 20px;
+        z-index: 90;
+        width: 56px;
+        height: 56px;
+        padding: 0;
+        border: 4px solid #333;
+        background-color: #ff9db5;
+        box-shadow: 4px 4px 0 #333;
+        font-size: 26px;
+        cursor: pointer;
+      }
+      .letter-fab[hidden] {
+        display: none;
+      }
+      .letter-fab:active {
+        transform: translate(2px, 2px);
+        box-shadow: 2px 2px 0 #333;
+      }
+
+      /* play / pause button for the birthday song */
+      .music-btn {
+        position: fixed;
+        left: 20px;
+        bottom: 20px;
+        z-index: 90;
+        width: 56px;
+        height: 56px;
+        padding: 0;
+        border: 4px solid #333;
+        background-color: #bde0fe;
+        box-shadow: 4px 4px 0 #333;
+        font-size: 26px;
+        cursor: pointer;
+      }
+      .music-btn[hidden] {
+        display: none;
+      }
+      .music-btn:active {
+        transform: translate(2px, 2px);
+        box-shadow: 2px 2px 0 #333;
+      }
+
+      @media (max-width: 480px) {
+        .letter-card { padding: 34px 20px 20px; }
+        .letter-text p, .letter-sign { font-size: 1rem; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div id="birthdayText"></div>
+      <div class="cake-container">
+        <div class="cake" id="cake"></div>
+      </div>
+    </div>
+
+    <!-- Love letter (muncul setelah lilin tertiup) -->
+    <div
+      id="letterOverlay"
+      class="letter-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Love letter"
+    >
+      <div class="envelope-wrap">
+        <button
+          id="envelopeBtn"
+          class="envelope"
+          type="button"
+          aria-label="Open the love letter"
+        >
+          <svg viewBox="0 0 220 160" shape-rendering="crispEdges" aria-hidden="true">
+            <rect x="4" y="4" width="212" height="152" fill="#ffd1dc" stroke="#333" stroke-width="4" />
+            <polyline points="4,156 96,80" fill="none" stroke="#333" stroke-width="4" />
+            <polyline points="216,156 124,80" fill="none" stroke="#333" stroke-width="4" />
+            <polygon points="4,4 216,4 110,96" fill="#ff9db5" stroke="#333" stroke-width="4" />
+            <g fill="#e63950" transform="translate(89 76)">
+              <rect x="6" y="0" width="12" height="6" />
+              <rect x="24" y="0" width="12" height="6" />
+              <rect x="0" y="6" width="42" height="12" />
+              <rect x="6" y="18" width="30" height="6" />
+              <rect x="12" y="24" width="18" height="6" />
+              <rect x="18" y="30" width="6" height="6" />
+            </g>
+          </svg>
+        </button>
+        <div class="envelope-hint">You've got a love letter! Click to open 💌</div>
+      </div>
+
+      <div class="letter-card" id="letterCard">
+        <button id="letterClose" class="letter-close" type="button" aria-label="Close letter">X</button>
+        <h2 class="letter-greeting" id="letterGreeting"></h2>
+        <div class="letter-text">
+          <div id="letterGhost" class="letter-ghost" aria-hidden="true"></div>
+          <div id="letterBody"></div>
+        </div>
+        <div class="letter-sign" id="letterSign"></div>
+      </div>
+    </div>
+
+    <button id="letterFab" class="letter-fab" type="button" aria-label="Reopen love letter" hidden>💌</button>
+    <button id="musicBtn" class="music-btn" type="button" aria-label="Pause music" hidden>🔊</button>
+
+    <script src="script.js"></script>
+  </body>
+</html>
