@@ -1,4 +1,4 @@
-// Read URL params
+/// Read URL params
 const params = new URLSearchParams(window.location.search);
 const name = params.get("name") || "Najla";
 let candleCount = parseInt(params.get("candles")) || 4;
@@ -56,49 +56,108 @@ function createCandles(count) {
 createCandles(candleCount);
 
 // === Microphone / Blow Detection ===
+// Tune these if the candles blow out too easily or not at all.
+// Tip: open the page with ?debug=1 to see the live mic level on screen,
+// and ?level=120 to try a different trigger level without editing the code.
+const BLOW_MIN_LEVEL = parseInt(params.get("level")) || 150; // never trigger below this (0-255)
+const BLOW_MARGIN = 50;     // must also be this far above the room's background noise
+const BLOW_HOLD_MS = 150;   // how long the sound must stay loud
+const CALIBRATE_MS = 1000;  // listen to the quiet room first (don't blow yet!)
+
+let candlesBlown = false;
+
+// Fallback when the microphone can't be used: any tap / key blows the candles
+function enableManualBlow() {
+  if (debugUI) debugUI.mic.textContent = "mic      : unavailable (use http://localhost or https://) - tap/key fallback is on";
+  const subTitle = document.getElementById("subTitle");
+  if (subTitle) {
+    subTitle.textContent = "mic isn't available :( tap the screen or press any key to blow the candles >_<";
+  }
+  const trigger = () => {
+    document.removeEventListener("click", trigger);
+    document.removeEventListener("keydown", trigger);
+    blowOutCandles();
+  };
+  document.addEventListener("click", trigger);
+  document.addEventListener("keydown", trigger);
+}
+
 async function startMicDetection() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    console.error("No microphone API. Open the page via https:// or http://localhost, not file://");
+    enableManualBlow();
+    return;
+  }
+
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
+      audio: {
+        // Browsers treat a blow as wind noise and filter it out unless these are off
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
     });
-    const audioContext = new (window.AudioContext ||
-      window.webkitAudioContext)();
+
+    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    // Browsers can keep the audio context "suspended" until the user interacts with the page
+    const resume = () => {
+      if (audioContext.state === "suspended") audioContext.resume();
+    };
+    resume();
+    ["click", "keydown", "touchstart"].forEach((ev) =>
+      document.addEventListener(ev, resume)
+    );
+
     const source = audioContext.createMediaStreamSource(stream);
     const analyser = audioContext.createAnalyser();
-    analyser.fftSize = 512;
-
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.3;
     source.connect(analyser);
 
-    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    // A blow is a burst of low-frequency "whoosh": look at roughly 0 - 1 kHz
+    const binHz = audioContext.sampleRate / analyser.fftSize;
+    const lastBin = Math.max(2, Math.floor(1000 / binHz));
 
-    let blown = false;
+    const startTime = performance.now();
+    let baselineSum = 0;
+    let baselineCount = 0;
+    let baseline = 0;
+    let loudSince = null;
 
     function detectBlow() {
-      analyser.getByteFrequencyData(dataArray);
+      if (candlesBlown) return;
 
-      let highFreqSum = 0;
-      let lowFreqSum = 0;
+      analyser.getByteFrequencyData(data);
+      let sum = 0;
+      for (let i = 1; i <= lastBin; i++) sum += data[i];
+      const level = sum / lastBin;
+      const now = performance.now();
+      const calibrating = now - startTime < CALIBRATE_MS;
+      const threshold = Math.max(BLOW_MIN_LEVEL, baseline + BLOW_MARGIN);
 
-      const midpoint = dataArray.length / 2;
-
-      for (let i = 0; i < dataArray.length; i++) {
-        if (i < midpoint) {
-          lowFreqSum += dataArray[i];
-        } else {
-          highFreqSum += dataArray[i];
+      if (calibrating) {
+        baselineSum += level;
+        baselineCount++;
+        baseline = baselineSum / baselineCount;
+      } else if (level > threshold) {
+        if (loudSince === null) loudSince = now;
+        if (now - loudSince >= BLOW_HOLD_MS) {
+          blowOutCandles();
+          return;
         }
+      } else {
+        loudSince = null;
       }
 
-      const highAvg = highFreqSum / (dataArray.length / 2);
-      const lowAvg = lowFreqSum / (dataArray.length / 2);
-
-      const ratio = highAvg / (lowAvg + 1);
-
-      const BLOW_RATIO_THRESHOLD = 0.5;
-
-      if (ratio > BLOW_RATIO_THRESHOLD && !blown) {
-        blown = true;
-        blowOutCandles();
+      if (debugUI) {
+        debugUI.mic.textContent =
+          `mic level : ${level.toFixed(0)}\n` +
+          `room noise: ${baseline.toFixed(0)}\n` +
+          `needs     : > ${threshold.toFixed(0)}\n` +
+          `context   : ${audioContext.state}` +
+          (calibrating ? "\ncalibrating... stay quiet" : "");
       }
 
       requestAnimationFrame(detectBlow);
@@ -107,10 +166,13 @@ async function startMicDetection() {
     detectBlow();
   } catch (err) {
     console.error("Mic access error:", err);
+    enableManualBlow();
   }
 }
 
 function blowOutCandles() {
+  if (candlesBlown) return;
+  candlesBlown = true;
   playSong(); // 🎵 start the birthday song
   const candles = document.querySelectorAll(".candle");
   candles.forEach((candle) => {
@@ -134,39 +196,103 @@ function blowOutCandles() {
   setTimeout(showLoveLetter, 2800);
 }
 
+// === Debug panel: open the page with ?debug=1 ===
+function makeDebugUI() {
+  const box = document.createElement("div");
+  box.style.cssText =
+    "position:fixed;top:8px;left:8px;z-index:200;padding:6px 10px;border:2px solid #333;" +
+    "font:14px monospace;color:#333;background:#fff;";
+  const mic = document.createElement("div");
+  const song = document.createElement("div");
+  [mic, song].forEach((el) => {
+    el.style.whiteSpace = "pre";
+    el.style.background = "transparent";
+  });
+  mic.textContent = "mic      : starting...";
+  const btn = document.createElement("button");
+  btn.textContent = "TEST: blow candles + music";
+  btn.style.cssText = "margin-top:6px;font:14px monospace;cursor:pointer;";
+  // a click is a real user gesture, so this tests the song without needing the mic
+  btn.addEventListener("click", () => blowOutCandles());
+  box.append(mic, song, btn);
+  document.body.appendChild(box);
+  return { mic, song };
+}
+const debugUI = params.get("debug") ? makeDebugUI() : null;
+
 // === Birthday song ===
 // 🎵 Put your audio file next to index.html and set its name here (mp3 / ogg / wav).
-const SONG_SRC = "song.mp3";
-const birthdaySong = new Audio(SONG_SRC);
+// (or try another file quickly with ?song=other.mp3)
+const SONG_SRC = params.get("song") || "song>mp3";
+const birthdaySong = new Audio();
+birthdaySong.preload = "auto";
 birthdaySong.volume = 0.8; // 0.0 - 1.0
 birthdaySong.loop = false; // true = repeat until paused
 
 const musicBtn = document.getElementById("musicBtn");
+musicBtn.style.zIndex = "110"; // stay clickable above the letter overlay
 let songRequested = false;
+let songFailed = false;
+let attentionAnim = null;
+
+function setSongStatus(text) {
+  if (debugUI) debugUI.song.textContent = `song     : ${text}`;
+}
 
 function updateMusicBtn() {
   const playing = !birthdaySong.paused;
-  musicBtn.textContent = playing ? "🔊" : "🔇";
-  musicBtn.setAttribute("aria-label", playing ? "Pause music" : "Play music");
+  musicBtn.textContent = songFailed ? "⚠️" : playing ? "🔊" : "🔇";
+  const label = songFailed
+    ? `Could not load ${SONG_SRC}`
+    : playing
+    ? "Pause music"
+    : "Play music";
+  musicBtn.setAttribute("aria-label", label);
+  musicBtn.title = label;
+  if (playing && attentionAnim) {
+    attentionAnim.cancel();
+    attentionAnim = null;
+  }
 }
 
-function playSong() {
-  songRequested = true;
-  birthdaySong
-    .play()
-    .catch((err) => {
-      // Browsers may block autoplay with sound; the button / envelope click retries
-      console.warn("Song could not start automatically:", err);
-    })
-    .finally(() => {
-      musicBtn.hidden = false;
-      updateMusicBtn();
-    });
+// Makes the button bounce when the browser blocked autoplay, so it's obvious what to tap
+function pulseMusicBtn() {
+  if (attentionAnim || !musicBtn.animate) return;
+  attentionAnim = musicBtn.animate(
+    [{ transform: "scale(1)" }, { transform: "scale(1.25)" }, { transform: "scale(1)" }],
+    { duration: 900, iterations: Infinity }
+  );
 }
 
+birthdaySong.addEventListener("loadstart", () => setSongStatus(`loading "${SONG_SRC}"...`));
+birthdaySong.addEventListener("canplaythrough", () => setSongStatus(`loaded "${SONG_SRC}" OK`));
+birthdaySong.addEventListener("error", () => {
+  songFailed = true;
+  const code = birthdaySong.error ? birthdaySong.error.code : "?";
+  console.error(
+    `Could not load "${SONG_SRC}" (media error ${code}). Check the file name (watch for song.mp3.mp3), ` +
+      `that it is in the same folder as index.html, and open the page via http://localhost, not file://.`
+  );
+  setSongStatus(`FAILED to load "${SONG_SRC}" - see console`);
+  updateMusicBtn();
+});
 ["play", "pause", "ended"].forEach((ev) =>
   birthdaySong.addEventListener(ev, updateMusicBtn)
 );
+birthdaySong.src = SONG_SRC; // set last, after the listeners exist
+
+function playSong() {
+  songRequested = true;
+  musicBtn.hidden = false;
+  birthdaySong.play().catch((err) => {
+    // Browsers block sound until the visitor has clicked/tapped the page
+    console.warn("Song could not start automatically:", err);
+    setSongStatus(`blocked (${err.name}) - tap the speaker button`);
+    if (err.name === "NotAllowedError") pulseMusicBtn();
+  });
+  updateMusicBtn();
+}
+
 musicBtn.addEventListener("click", () => {
   if (birthdaySong.paused) {
     birthdaySong.play().catch((err) => console.warn("Song error:", err));
@@ -174,6 +300,28 @@ musicBtn.addEventListener("click", () => {
     birthdaySong.pause();
   }
 });
+
+// "Unlock" audio on the visitor's first click / key / touch, so the song is
+// allowed to start later when the candles are blown (that moment isn't a click).
+const unlockEvents = ["pointerdown", "keydown", "touchstart"];
+function unlockSong() {
+  unlockEvents.forEach((ev) => document.removeEventListener(ev, unlockSong));
+  if (candlesBlown || songRequested) return;
+  birthdaySong.muted = true;
+  birthdaySong
+    .play()
+    .then(() => {
+      if (!songRequested) {
+        birthdaySong.pause();
+        birthdaySong.currentTime = 0;
+      }
+      birthdaySong.muted = false;
+    })
+    .catch(() => {
+      birthdaySong.muted = false;
+    });
+}
+unlockEvents.forEach((ev) => document.addEventListener(ev, unlockSong));
 
 // === Love letter ===
 // ✍️ Edit your letter here (each item = one paragraph).
