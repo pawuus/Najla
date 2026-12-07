@@ -1,4 +1,20 @@
-/// Read URL params
+// Shows script errors on the page itself (so you don't need to open the console)
+window.addEventListener("error", (e) => {
+  let box = document.getElementById("errorBanner");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "errorBanner";
+    box.style.cssText =
+      "position:fixed;left:8px;right:8px;bottom:8px;z-index:300;padding:8px 12px;" +
+      "border:3px solid #333;background:#ffd1dc;color:#333;font:14px monospace;white-space:pre-wrap;";
+    document.body.appendChild(box);
+  }
+  box.textContent +=
+    `⚠️ Script error: ${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno})\n` +
+    "Make sure index.html, style.css and script.js are ALL the latest versions, in the same folder.\n";
+});
+
+// Read URL params
 const params = new URLSearchParams(window.location.search);
 const name = params.get("name") || "Najla";
 let candleCount = parseInt(params.get("candles")) || 4;
@@ -205,7 +221,8 @@ function makeDebugUI() {
   const mic = document.createElement("div");
   const song = document.createElement("div");
   [mic, song].forEach((el) => {
-    el.style.whiteSpace = "pre";
+    el.style.whiteSpace = "pre-wrap";
+    el.style.maxWidth = "min(480px, 90vw)";
     el.style.background = "transparent";
   });
   mic.textContent = "mic      : starting...";
@@ -221,15 +238,140 @@ function makeDebugUI() {
 const debugUI = params.get("debug") ? makeDebugUI() : null;
 
 // === Birthday song ===
-// 🎵 Put your audio file next to index.html and set its name here (mp3 / ogg / wav).
-// (or try another file quickly with ?song=other.mp3)
-const SONG_SRC = params.get("song") || "song>mp3";
+// 🎵 Where your song lives: put the file(s) in this folder, named "song" + extension.
+const SONG_DIR = "audio/";
+const SONG_NAME = "song";
+// Tried in this order until one plays. TIP: also add an ogg version (song.ogg) -
+// it plays in every browser, including Linux browsers that have no MP3 codec.
+const SONG_EXTS = ["mp3", "ogg", "wav", "m4a"];
+// If NO file can be played, play a built-in 8-bit "Happy Birthday" instead of silence
+const USE_CHIPTUNE_FALLBACK = true;
+
+// (or try one file quickly with ?song=audio/other.mp3)
+// The song is also embedded inside the page (song-data.js), which works regardless of
+// folders / servers. Those are tried first, then the loose files in SONG_DIR.
+const SONG_LABELS = {};
+function songLabel(src) {
+  return SONG_LABELS[src] || src;
+}
+function embeddedSong(ext, mime) {
+  try {
+    const b64 = window.SONG_DATA && window.SONG_DATA[ext];
+    if (!b64) return null;
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    SONG_LABELS[url] = `embedded ${ext} song`;
+    return url;
+  } catch (e) {
+    console.warn("Could not read embedded song:", e);
+    return null;
+  }
+}
+const SONG_CANDIDATES = params.get("song")
+  ? [params.get("song")]
+  : [
+      embeddedSong("mp3", "audio/mpeg"),
+      embeddedSong("ogg", "audio/ogg"),
+      ...SONG_EXTS.map((ext) => `${SONG_DIR}${SONG_NAME}.${ext}`),
+    ].filter(Boolean);
+let songIndex = 0;
+let SONG_SRC = SONG_CANDIDATES[0];
+
+// ---- Built-in fallback: 8-bit "Happy Birthday" (public domain), no audio file needed ----
+const HB = { G4: 392.0, A4: 440.0, B4: 493.88, C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99 };
+const HB_BEAT = 0.55; // seconds per beat
+const HB_NOTES = [
+  [HB.G4, 0.75], [HB.G4, 0.25], [HB.A4, 1], [HB.G4, 1], [HB.C5, 1], [HB.B4, 2],
+  [HB.G4, 0.75], [HB.G4, 0.25], [HB.A4, 1], [HB.G4, 1], [HB.D5, 1], [HB.C5, 2],
+  [HB.G4, 0.75], [HB.G4, 0.25], [HB.G5, 1], [HB.E5, 1], [HB.C5, 1], [HB.B4, 1], [HB.A4, 1],
+  [HB.F5, 0.75], [HB.F5, 0.25], [HB.E5, 1], [HB.C5, 1], [HB.D5, 1], [HB.C5, 2],
+];
+const chiptune = {
+  ctx: null,
+  total: 0,
+  done: false,
+  timer: null,
+  onchange() {},
+  get ended() {
+    return this.done;
+  },
+  get paused() {
+    return this.done || !this.ctx || this.ctx.state !== "running";
+  },
+  _schedule() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    this.ctx = new AC();
+    this.ctx.onstatechange = () => this.onchange();
+    this.done = false;
+    let t = 0.1;
+    HB_NOTES.forEach(([freq, beats]) => {
+      const dur = beats * HB_BEAT;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "square";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(0.1, t + 0.02);
+      gain.gain.setValueAtTime(0.1, t + dur * 0.8);
+      gain.gain.linearRampToValueAtTime(0, t + dur * 0.95);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + dur);
+      t += dur;
+    });
+    this.total = t;
+    clearInterval(this.timer);
+    this.timer = setInterval(() => {
+      if (this.ctx && this.ctx.state === "running" && this.ctx.currentTime >= this.total) {
+        clearInterval(this.timer);
+        this.done = true;
+        this.ctx.suspend();
+        this.onchange();
+      }
+    }, 250);
+  },
+  play() {
+    if (!this.ctx || this.done) {
+      if (this.ctx) this.ctx.close();
+      this._schedule();
+    }
+    return this.ctx.resume(); // stays pending until the visitor has tapped the page, if autoplay is blocked
+  },
+  pause() {
+    if (this.ctx) this.ctx.suspend();
+  },
+  // called on every tap / key: resume if we're waiting for permission to start
+  nudge() {
+    if (this.ctx && !this.done && this.ctx.state === "suspended" && this.wantsPlay) this.ctx.resume();
+  },
+  wantsPlay: false,
+};
+["pointerdown", "keydown", "touchstart"].forEach((ev) =>
+  document.addEventListener(ev, () => chiptune.nudge())
+);
+
+// ---- The song file player ----
 const birthdaySong = new Audio();
 birthdaySong.preload = "auto";
 birthdaySong.volume = 0.8; // 0.0 - 1.0
 birthdaySong.loop = false; // true = repeat until paused
+let songPlayer = birthdaySong; // switches to `chiptune` if no file can be played
 
-const musicBtn = document.getElementById("musicBtn");
+let musicBtn = document.getElementById("musicBtn");
+if (!musicBtn) {
+  // older index.html without the button: create it here
+  musicBtn = document.createElement("button");
+  musicBtn.id = "musicBtn";
+  musicBtn.type = "button";
+  musicBtn.hidden = true;
+  musicBtn.style.cssText =
+    "position:fixed;left:20px;bottom:20px;width:56px;height:56px;padding:0;" +
+    "border:4px solid #333;background-color:#bde0fe;box-shadow:4px 4px 0 #333;font-size:26px;cursor:pointer;";
+  document.body.appendChild(musicBtn);
+}
 musicBtn.style.zIndex = "110"; // stay clickable above the letter overlay
 let songRequested = false;
 let songFailed = false;
@@ -240,20 +382,18 @@ function setSongStatus(text) {
 }
 
 function updateMusicBtn() {
-  const playing = !birthdaySong.paused;
+  const playing = !songPlayer.paused;
   musicBtn.textContent = songFailed ? "⚠️" : playing ? "🔊" : "🔇";
-  const label = songFailed
-    ? `Could not load ${SONG_SRC}`
-    : playing
-    ? "Pause music"
-    : "Play music";
+  const label = songFailed ? "Song unavailable" : playing ? "Pause music" : "Play music";
   musicBtn.setAttribute("aria-label", label);
   musicBtn.title = label;
+  if (songFailed && !debugUI) musicBtn.hidden = true; // fail quietly for the birthday person
   if (playing && attentionAnim) {
     attentionAnim.cancel();
     attentionAnim = null;
   }
 }
+chiptune.onchange = updateMusicBtn;
 
 // Makes the button bounce when the browser blocked autoplay, so it's obvious what to tap
 function pulseMusicBtn() {
@@ -264,40 +404,100 @@ function pulseMusicBtn() {
   );
 }
 
-birthdaySong.addEventListener("loadstart", () => setSongStatus(`loading "${SONG_SRC}"...`));
-birthdaySong.addEventListener("canplaythrough", () => setSongStatus(`loaded "${SONG_SRC}" OK`));
+// When a file fails, find out WHY: missing (404), empty, or a format the browser can't play
+async function diagnoseSong(src) {
+  try {
+    const res = await fetch(src, { headers: { Range: "bytes=0-15" } });
+    const type = res.headers.get("content-type") || "unknown";
+    if (!res.ok) return `HTTP ${res.status}: not found`;
+    const bytes = new Uint8Array((await res.arrayBuffer()).slice(0, 12));
+    if (bytes.length === 0) return "the file is EMPTY (0 bytes)";
+    const ascii = String.fromCharCode(...bytes);
+    let kind = "an unknown format";
+    if (ascii.startsWith("ID3") || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)) kind = "MP3";
+    else if (ascii.startsWith("RIFF")) kind = "WAV";
+    else if (ascii.startsWith("OggS")) kind = "OGG";
+    else if (ascii.startsWith("fLaC")) kind = "FLAC";
+    else if (ascii.slice(4, 8) === "ftyp") kind = "MP4/M4A (AAC)";
+    else if (bytes[0] === 0x1a && bytes[1] === 0x45) kind = "WebM/MKV";
+    else if (ascii.trimStart().startsWith("<")) kind = "a web page (HTML), not audio";
+    return `HTTP ${res.status}, server says "${type}", content looks like: ${kind}`;
+  } catch (e) {
+    return `could not fetch (${e.message}). Open the page via http://localhost, not file://`;
+  }
+}
+
+birthdaySong.addEventListener("loadstart", () => setSongStatus(`loading ${songLabel(SONG_SRC)}...`));
+birthdaySong.addEventListener("canplaythrough", () => setSongStatus(`loaded ${songLabel(SONG_SRC)} OK`));
 birthdaySong.addEventListener("error", () => {
-  songFailed = true;
-  const code = birthdaySong.error ? birthdaySong.error.code : "?";
+  // 1) try the next file format
+  if (songIndex < SONG_CANDIDATES.length - 1) {
+    songIndex++;
+    SONG_SRC = SONG_CANDIDATES[songIndex];
+    setSongStatus(`previous one failed, trying ${songLabel(SONG_SRC)}...`);
+    birthdaySong.src = SONG_SRC;
+    if (songRequested) birthdaySong.play().catch(() => {});
+    return;
+  }
+  // 2) nothing played: report why, then fall back
   console.error(
-    `Could not load "${SONG_SRC}" (media error ${code}). Check the file name (watch for song.mp3.mp3), ` +
-      `that it is in the same folder as index.html, and open the page via http://localhost, not file://.`
+    "Could not play any song file. Tried: " + SONG_CANDIDATES.map(songLabel).join(", ") +
+      ". If your file exists, your browser may not support its format: add a song.ogg too."
   );
-  setSongStatus(`FAILED to load "${SONG_SRC}" - see console`);
+  Promise.all(SONG_CANDIDATES.map((src) => diagnoseSong(src).then((why) => `${songLabel(src)} -> ${why}`))).then(
+    (lines) => {
+      console.error("Song file check:\n" + lines.join("\n"));
+      setSongStatus(
+        "NO file could be played" +
+          (USE_CHIPTUNE_FALLBACK ? " (using built-in 8-bit song)" : "") +
+          "\n          " + lines.join("\n          ")
+      );
+    }
+  );
+  if (USE_CHIPTUNE_FALLBACK) {
+    songPlayer = chiptune;
+    if (songRequested) playSong();
+  } else {
+    songFailed = true;
+  }
   updateMusicBtn();
 });
 ["play", "pause", "ended"].forEach((ev) =>
   birthdaySong.addEventListener(ev, updateMusicBtn)
 );
 birthdaySong.src = SONG_SRC; // set last, after the listeners exist
+if (debugUI) {
+  musicBtn.hidden = false; // click it to test the song right away
+  updateMusicBtn();
+}
 
 function playSong() {
   songRequested = true;
   musicBtn.hidden = false;
-  birthdaySong.play().catch((err) => {
+  chiptune.wantsPlay = songPlayer === chiptune;
+  Promise.resolve(songPlayer.play()).catch((err) => {
     // Browsers block sound until the visitor has clicked/tapped the page
     console.warn("Song could not start automatically:", err);
-    setSongStatus(`blocked (${err.name}) - tap the speaker button`);
-    if (err.name === "NotAllowedError") pulseMusicBtn();
+    if (err.name === "NotAllowedError") {
+      setSongStatus(`blocked (${err.name}) - tap the speaker button`);
+      pulseMusicBtn();
+    }
   });
+  if (songPlayer === chiptune) {
+    setTimeout(() => {
+      if (songPlayer.paused && !songPlayer.ended) pulseMusicBtn();
+    }, 400);
+  }
   updateMusicBtn();
 }
 
 musicBtn.addEventListener("click", () => {
-  if (birthdaySong.paused) {
-    birthdaySong.play().catch((err) => console.warn("Song error:", err));
+  if (songPlayer.paused) {
+    chiptune.wantsPlay = songPlayer === chiptune;
+    Promise.resolve(songPlayer.play()).catch((err) => console.warn("Song error:", err));
   } else {
-    birthdaySong.pause();
+    chiptune.wantsPlay = false;
+    songPlayer.pause();
   }
 });
 
@@ -306,7 +506,7 @@ musicBtn.addEventListener("click", () => {
 const unlockEvents = ["pointerdown", "keydown", "touchstart"];
 function unlockSong() {
   unlockEvents.forEach((ev) => document.removeEventListener(ev, unlockSong));
-  if (candlesBlown || songRequested) return;
+  if (candlesBlown || songRequested || songPlayer !== birthdaySong) return;
   birthdaySong.muted = true;
   birthdaySong
     .play()
@@ -328,10 +528,10 @@ unlockEvents.forEach((ev) => document.addEventListener(ev, unlockSong));
 // Sender name can also come from the URL: ?name=Najla&from=Someone
 const LETTER_FROM = params.get("from") || "Someone who adores you";
 const LETTER_PARAGRAPHS = [
-  "Another year, another candle on the cake, and somehow you still manage to make every ordinary day feel a little brighter.",
-  "I don't say it often enough, so I'm putting it here in pixels: I'm really glad you exist, and even gladder that I get to know you.",
-  "I hope this year gives you everything you quietly wish for, the big things and the tiny ones, and that you laugh so hard your cheeks hurt.",
-  "Whatever you wished for just now, I'm rooting for it with my whole heart.",
+  "The year’s almost over, and somehow you've made the last part of it feel lighter than it should",
+  "I don’t say it out loud, so I’m putting it here in pixels: I've been thinking about you more than I thought I would.",
+  "I hope the next year is good to you. more moments that make you happy.",
+  "And if I'm one of the reasons you feel happy... I wouldn't mind at all.",
 ];
 
 const letterOverlay = document.getElementById("letterOverlay");
@@ -427,7 +627,7 @@ function closeLetter() {
 }
 
 envelopeBtn.addEventListener("click", () => {
-  if (songRequested && birthdaySong.paused && !birthdaySong.ended) playSong();
+  if (songRequested && songPlayer.paused && !songPlayer.ended) playSong();
   openLetter(true);
 });
 letterFab.addEventListener("click", () => openLetter(false));
